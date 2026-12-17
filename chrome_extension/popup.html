@@ -11,6 +11,7 @@
       <header>
         <h1>空场提醒</h1>
         <p id="status" class="status">读取状态中…</p>
+        <p id="nextCheck" class="last-check" hidden></p>
       </header>
 
       <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
@@ -18,7 +19,12 @@
       <section aria-labelledby="openSlotsHeading">
         <h2 id="openSlotsHeading">开放场次</h2>
         <p id="lastCheck" class="last-check"></p>
-        <p id="lastError" class="error" hidden></p>
+        <div id="problem" role="status" hidden>
+          <strong id="problemHeading"></strong>
+          <p id="lastError" class="error"></p>
+          <p id="successTime"></p>
+          <button id="openIssue" class="secondary">查看预约页</button>
+        </div>
         <ul id="openSlots" class="slot-list" hidden></ul>
       </section>
 
@@ -59,6 +65,8 @@
             </label>
             <button id="resetAutoDefaults" class="reset-auto" type="button">恢复默认</button>
           </div>
+          <p class="footnote">从提醒打开须知并亲自确认后，后台会自动确认相同版本。内容变化时再次提醒。</p>
+          <button class="secondary" id="forgetNotice" hidden>清除已记住的须知</button>
           <p id="scheduleSummary" class="footnote"></p>
           <p class="footnote">默认：每天 06:30–07:30 每 30 秒，其余时间每 30 分钟；时段和间隔可修改。</p>
 
@@ -85,11 +93,29 @@
         </div>
       </details>
 
+      <details class="collapsible-section" id="bookingDetails">
+        <summary><span>监控页</span><span class="summary-detail" id="bookingSummary">自动创建</span></summary>
+        <div class="collapsible-body" id="tabPanel">
+          <div class="tab-line">
+            <strong id="tabTitle">监控页</strong>
+            <button id="locateMonitor" type="button" hidden>定位</button>
+          </div>
+          <p id="tabLocation"></p>
+          <p class="footnote">专用页会依次加载所选场馆，原有操作可能丢失。请选择空闲页面。切到该页时暂停，切走后继续。</p>
+          <div id="bookingList"></div>
+          <div class="tab-line tab-tools">
+            <button id="openList" type="button">打开场馆列表 ↗</button>
+            <button id="unbind" type="button" hidden>恢复自动建页</button>
+            <button id="reloadList" type="button">刷新列表</button>
+          </div>
+        </div>
+      </details>
+
       <div class="actions">
         <button id="save" class="secondary">保存设置</button>
         <button id="manualCheck" class="primary">立即检查</button>
       </div>
-      <p class="footnote">仅读取周历；预约需要你自己完成。手动检查只执行一轮。定时触发可能稍有延后；自动检查需要 Chrome 运行且 Mac 不休眠。</p>
+      <p class="footnote">只检查空场和处理已授权的须知，预约由你完成。手动检查只执行一轮。定时触发可能稍有延后；自动检查需要 Chrome 运行且 Mac 不休眠。</p>
     </main>
     <script src="config.js"></script>
     <script src="popup.js"></script>
