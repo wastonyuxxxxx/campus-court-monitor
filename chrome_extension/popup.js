@@ -1,6 +1,6 @@
 const CONFIG = globalThis.TENNIS_MONITOR_CONFIG;
 const EXTENSION_MODE = typeof chrome !== "undefined" && !!chrome.runtime?.sendMessage;
-const BACKGROUND_API_VERSION = 2;
+const BACKGROUND_API_VERSION = 4;
 const PREVIEW_STORAGE_KEY = "tennisMonitorPreview";
 document.body.classList.toggle("preview-mode", !EXTENSION_MODE);
 const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -202,6 +202,11 @@ function renderAvailability(status) {
     const link = document.createElement("a");
     link.href = slot.url;
     link.target = "_blank";
+    if (EXTENSION_MODE) link.addEventListener("click", event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      tabAction({ type: "OPEN_VENUE", venue: slot.venue });
+    });
     link.rel = "noopener";
     link.textContent = `${slot.venue} · ${slot.date} ${slot.time} ↗`;
     item.append(link);
@@ -212,11 +217,108 @@ function renderAvailability(status) {
   byId("lastCheck").textContent = status.lastCheck
     ? `上次检查：${new Date(status.lastCheck).toLocaleString()} · ${label} ${slots.length} 场`
     : "尚未检查";
+  const notice = status.issue?.kind === "notice";
+  const enabled = status.settings?.autoEnabled;
+  const time = value => new Date(value).toLocaleString("zh-CN", {
+    month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
+  });
+  byId("nextCheck").hidden = !enabled || status.checking || !status.nextCheck;
+  if (status.nextCheck) byId("nextCheck").textContent =
+    (status.lastError ? "下次重查 " : "下次检查 ") + time(status.nextCheck);
+  byId("problem").hidden = !status.lastError;
+  byId("problemHeading").textContent = notice ? "须知待确认" :
+    "检查异常" + (status.failures > 1 ? " · 连续 " + status.failures + " 轮" : "");
   byId("lastError").textContent = status.lastError || "";
-  byId("lastError").hidden = !status.lastError;
+  byId("successTime").textContent = status.lastSuccess ?
+    "上次全部成功 " + time(status.lastSuccess) : "尚无全部成功的记录";
+  byId("openIssue").hidden = status.issue?.kind === "binding";
+  byId("openIssue").textContent = notice ? "查看须知，确认后记住此版本 ↗" : "查看预约页 ↗";
+  byId("forgetNotice").hidden = !status.remembersNotice;
 }
 
-async function refresh() {
+function renderTabPanel(panel) {
+  const { tabs, binding, monitor, checking } = panel;
+  const selected = tabs.find(t => t.id === (binding?.id ?? monitor));
+  const windows = [...new Set(tabs.map(t => t.windowId))].sort((a,b) => a - b);
+  const where = tab => {
+    const win = tab.current ? "本窗口" : "窗口 " + String.fromCharCode(65 + windows.indexOf(tab.windowId));
+    return win + " · 第 " + tab.position + " 个标签";
+  };
+  byId("tabTitle").textContent = binding ? "监控专用页" : "自动创建临时页";
+  const locate = byId("locateMonitor");
+  locate.hidden = !selected || binding?.missing;
+  locate.onclick = () => tabAction({ type: "LOCATE_TAB", id: selected.id });
+  byId("tabLocation").textContent = binding?.missing ? "指定页已失效，请在下方重新选择。" :
+    selected ? selected.name + " · " + where(selected) +
+      (binding?.active ? "。切到该窗口的其他标签后再检查。" : checking ? " · 检查中" : "") :
+    binding ? "正在加载指定页…" : "检查时临时打开，结束后关闭。";
+  byId("bookingSummary").textContent = (binding?.missing ? "待重新指定" : binding ? "已指定" : "自动创建") + " · " + tabs.length + " 个预约页";
+  byId("unbind").hidden = !binding;
+  const list = byId("bookingList");
+  list.replaceChildren();
+  for (const tab of tabs) {
+    const row = document.createElement("div");
+    row.className = "tab-line tab-item";
+    const text = document.createElement("div");
+    text.textContent = tab.name;
+    const position = document.createElement("small");
+    position.textContent = where(tab) + (tab.active ? " · 选中" : "");
+    text.append(position);
+    const focus = document.createElement("button");
+    focus.textContent = "定位";
+    focus.onclick = () => tabAction({type:"LOCATE_TAB", id:tab.id, target:tab.target});
+    const bind = document.createElement("button");
+    const chosen = !binding?.missing && tab.id === binding?.id;
+    const temp = tab.id === monitor && !binding;
+    bind.textContent = chosen ? "已指定" : temp ? "临时页" : "指定";
+    bind.disabled = chosen || temp;
+    bind.className = "primary";
+    bind.onclick = () => tabAction({type:"SELECT_MONITOR", id:tab.id, target:tab.target});
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "close-tab";
+    close.textContent = "关闭";
+    close.title = chosen ? "关闭专用页后需重新指定" : "关闭此预约标签页";
+    close.setAttribute("aria-label", "关闭" + tab.name + "，" + where(tab));
+    close.onclick = () => {
+      if (close.classList.contains("confirming")) {
+        close.disabled = true;
+        tabAction({type:"CLOSE_TAB", id:tab.id, url:tab.url});
+        return;
+      }
+      close.classList.add("confirming");
+      close.textContent = "确认关闭";
+      if (chosen) showToast("关闭专用页后需要重新指定监控页。", "warning", 2400);
+      setTimeout(() => {
+        close.textContent = "关闭";
+        close.classList.remove("confirming");
+      }, 4000);
+    };
+    row.append(text, focus, bind, close);
+    list.append(row);
+  }
+}
+
+let tabRequest = 0;
+async function tabAction(message = {type:"TAB_PANEL"}) {
+  const request = ++tabRequest;
+  try {
+    const panel = await send(message);
+    if (!panel?.ok) throw new Error(panel?.error || "无法读取预约页，请重试");
+    if (request === tabRequest) renderTabPanel(panel);
+    if (message.type === "CLOSE_TAB") showToast("已关闭预约页", "success", 1500);
+    if (message.type === "SELECT_MONITOR") {
+      byId("bookingDetails").open = false;
+      showToast(message.id === null ? "已恢复自动创建临时页" : "已指定监控页", "success", 1800);
+      await refresh(true);
+    }
+  } catch (error) {
+    showToast(error.message || "页面已关闭，请刷新列表");
+    if (message.type === "CLOSE_TAB") tabAction();
+  }
+}
+
+async function refresh(statusOnly = false) {
   try {
     const status = await send({ type: "GET_STATE" });
     if (EXTENSION_MODE && status?.apiVersion !== BACKGROUND_API_VERSION) {
@@ -227,7 +329,9 @@ async function refresh() {
       showToast("插件后台版本未同步。请到 chrome://extensions 点击此插件的“重新加载”，再试保存或检查。", "warning", 9000);
       return;
     }
+    if (statusOnly && backgroundCompatible) return renderAvailability(status);
     setBackgroundCompatible(true);
+    if (EXTENSION_MODE) tabAction();
     renderOptions(normalizeSettings(status?.settings || {}));
     renderAvailability(status);
     if (!EXTENSION_MODE) {
@@ -260,8 +364,6 @@ async function save({ showSuccess = true } = {}) {
     return false;
   }
   if (!response?.ok) {
-    byId("lastError").textContent = response?.error || "设置未保存";
-    byId("lastError").hidden = false;
     showToast(`保存失败：${response?.error || "设置未保存"}`, "error", 6500);
     return false;
   }
@@ -270,6 +372,15 @@ async function save({ showSuccess = true } = {}) {
   return true;
 }
 
+byId("openIssue").addEventListener("click", async () => {
+  if (!await send({ type: "OPEN_ISSUE" })) showToast("未能打开预约页");
+});
+byId("forgetNotice").addEventListener("click", async () => {
+  if (await send({ type: "FORGET_NOTICE" })) {
+    await refresh(true);
+    showToast("已清除。下次出现须知时需要重新核对。", "success");
+  } else showToast("清除失败，请稍后再试");
+});
 byId("save").addEventListener("click", () => save());
 byId("autoEnabled").addEventListener("change", () => {
   updateScheduleSummary();
@@ -301,8 +412,6 @@ byId("manualCheck").addEventListener("click", async () => {
     const result = await send({ type: "MANUAL_CHECK" });
     if (!result?.ok) {
       const error = result?.error || "手动检查失败。";
-      byId("lastError").textContent = error;
-      byId("lastError").hidden = false;
       showToast(`检查未启动：${error}`, "error", 6500);
     } else if (result.started === false) {
       showToast("已有一轮检查正在进行，请稍后再看结果。", "warning", 4000);
@@ -319,9 +428,24 @@ byId("manualCheck").addEventListener("click", async () => {
 });
 
 if (EXTENSION_MODE) {
+  byId("reloadList").onclick = () => tabAction();
+  byId("unbind").onclick = () => tabAction({type:"SELECT_MONITOR", id:null});
+  byId("openList").onclick = () => tabAction({type:"OPEN_VENUE"});
+  let tabTimer;
+  const updateTabs = () => {
+    clearTimeout(tabTimer);
+    tabTimer = setTimeout(() => { if (backgroundCompatible) tabAction(); }, 150);
+  };
+  for (const event of [chrome.tabs.onRemoved, chrome.tabs.onMoved, chrome.tabs.onAttached, chrome.tabs.onActivated]) {
+    event.addListener(updateTabs);
+  }
+  chrome.tabs.onUpdated.addListener((id, change) => {
+    if (change.url || change.status === "complete") updateTabs();
+  });
   chrome.storage.onChanged.addListener(async (changes, area) => {
-    if (area === "local" && changes.lastCheck) {
-      await refresh();
+    if ((area === "session" && changes.running) || (area === "local" && (changes.issue || changes.lastCheck))) {
+      await refresh(true);
+      updateTabs();
     }
   });
 }
