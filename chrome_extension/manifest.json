@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "网球场地空场提醒",
-  "version": "1.2.1",
-  "description": "只读检查网球场周历，有空场时发送本机通知。",
+  "version": "1.4.1",
+  "description": "后台检查网球场周历，提醒空场和异常，可记住已确认的须知版本。",
   "permissions": ["alarms", "notifications", "storage"],
   "host_permissions": [
     "https://booking.fudan.edu.cn/reservation/fe/site/reservationInfo*"
