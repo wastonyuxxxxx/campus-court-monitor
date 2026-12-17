@@ -10,8 +10,7 @@ function bookingPage(url) {
     const venue = CONFIG.venues.find(v => new URL(v.url).searchParams.get("id") === id);
     if (venue) return { name: venue.name, target: venue.url };
   }
-  if (path.endsWith("/site/special/special") && id === "48") return { name: "网球场馆列表", target: HOME };
-  return { name: "复旦预约平台" };
+  return null;
 }
 
 function usablePage(tab) {
@@ -21,7 +20,9 @@ function usablePage(tab) {
 
 async function bookingTabs() {
   const [tabs, win] = await Promise.all([
-    chrome.tabs.query({ url: SITE + "*", windowType: "normal" }),
+    Promise.all(CONFIG.venues.map(venue => chrome.tabs.query({
+      url: venue.url, windowType: "normal"
+    }))).then(groups => groups.flat()),
     chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null)
   ]);
   return tabs.flatMap(tab => {
